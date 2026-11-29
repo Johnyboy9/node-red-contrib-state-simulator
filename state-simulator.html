@@ -1,0 +1,143 @@
+<script type="text/javascript">
+(function () {
+    var PRESETS = {
+        openclosed: { label: "open / closed",       t: "str",  v: ["open", "closed"] },
+        onoff:      { label: "on / off",            t: "str",  v: ["on", "off"] },
+        bool:       { label: "true / false",        t: "bool", v: ["true", "false"] },
+        bin:        { label: "1 / 0",               t: "num",  v: ["1", "0"] },
+        home:       { label: "home / not_home",     t: "str",  v: ["home", "not_home"] },
+        lock:       { label: "locked / unlocked",   t: "str",  v: ["locked", "unlocked"] },
+        cover:      { label: "open / opening / closed / closing", t: "str", v: ["open", "closing", "closed", "opening"] },
+        custom:     { label: "Eigene Liste",        t: "str",  v: null }
+    };
+
+    RED.nodes.registerType("state-simulator", {
+        category: "function",
+        color: "#C7E9C0",
+        defaults: {
+            name:        { value: "" },
+            preset:      { value: "openclosed" },
+            states:      { value: [{ v: "open", t: "str" }, { v: "closed", t: "str" }] },
+            property:    { value: "payload", required: true },
+            autoStart:   { value: false },
+            interval:    { value: 5, validate: RED.validators.number() },
+            emitOnStart: { value: false }
+        },
+        inputs: 1,
+        outputs: 1,
+        icon: "switch.svg",
+        label: function () {
+            if (this.name) return this.name;
+            var s = (this.states || []).map(function (x) { return x.v; });
+            return s.length ? "simulator: " + s.join(" ⇄ ") : "state simulator";
+        },
+        labelStyle: function () { return this.name ? "node_label_italic" : ""; },
+        oneditprepare: function () {
+            var list = $("#node-input-states");
+            var presetSel = $("#node-input-preset");
+
+            Object.keys(PRESETS).forEach(function (k) {
+                presetSel.append($("<option>").val(k).text(PRESETS[k].label));
+            });
+            presetSel.val(this.preset || "custom");
+
+            list.css("min-height", "120px").editableList({
+                addItem: function (row, i, data) {
+                    var input = $('<input type="text" style="width:100%">').appendTo(row);
+                    input.typedInput({ types: ["str", "num", "bool", "json"], default: data.t || "str" });
+                    input.typedInput("value", data.v !== undefined ? String(data.v) : "");
+                },
+                removable: true,
+                sortable: true
+            });
+
+            function fill(items) {
+                list.editableList("empty");
+                items.forEach(function (it) { list.editableList("addItem", it); });
+            }
+
+            fill(this.states || []);
+
+            presetSel.on("change", function () {
+                var p = PRESETS[presetSel.val()];
+                if (p && p.v) {
+                    fill(p.v.map(function (v) { return { v: v, t: p.t }; }));
+                }
+            });
+
+            var auto = $("#node-input-autoStart");
+            function toggleInterval() {
+                $(".state-simulator-interval").toggle(auto.is(":checked"));
+            }
+            auto.on("change", toggleInterval);
+            toggleInterval();
+        },
+        oneditsave: function () {
+            var items = [];
+            $("#node-input-states").editableList("items").each(function () {
+                var inp = $(this).find("input").first();
+                items.push({ v: inp.typedInput("value"), t: inp.typedInput("type") });
+            });
+            this.states = items;
+        }
+    });
+})();
+</script>
+
+<script type="text/html" data-template-name="state-simulator">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Name">
+    </div>
+    <div class="form-row">
+        <label for="node-input-preset"><i class="fa fa-magic"></i> Preset</label>
+        <select id="node-input-preset" style="width:70%"></select>
+    </div>
+    <div class="form-row" style="margin-bottom:0">
+        <label><i class="fa fa-list"></i> Zustände</label>
+    </div>
+    <div class="form-row">
+        <ol id="node-input-states"></ol>
+    </div>
+    <div class="form-row">
+        <label for="node-input-property"><i class="fa fa-ellipsis-h"></i> Ausgabe</label>
+        msg.<input type="text" id="node-input-property" style="width:60%">
+    </div>
+    <div class="form-row">
+        <label>&nbsp;</label>
+        <input type="checkbox" id="node-input-emitOnStart" style="display:inline-block; width:auto; vertical-align:top;">
+        <label for="node-input-emitOnStart" style="width:70%">Beim Deploy sofort ersten Zustand senden</label>
+    </div>
+    <div class="form-row">
+        <label>&nbsp;</label>
+        <input type="checkbox" id="node-input-autoStart" style="display:inline-block; width:auto; vertical-align:top;">
+        <label for="node-input-autoStart" style="width:70%">Automatisch wechseln (Intervall)</label>
+    </div>
+    <div class="form-row state-simulator-interval">
+        <label for="node-input-interval"><i class="fa fa-clock-o"></i> Intervall</label>
+        <input type="text" id="node-input-interval" style="width:80px"> Sekunden
+    </div>
+</script>
+
+<script type="text/html" data-help-name="state-simulator">
+    <p>Gibt bei jeder eingehenden Nachricht den <b>nächsten Zustand</b> aus einer konfigurierbaren Liste aus
+    (zyklisch). Gedacht zum Simulieren von Sensoren/Aktoren beim Testen.</p>
+
+    <h3>Konfiguration</h3>
+    <dl class="message-properties">
+        <dt>Preset</dt><dd>Schnellauswahl (open/closed, on/off, true/false, 1/0 …). Die Liste lässt sich danach beliebig ändern, sortieren und erweitern – auch mit mehr als zwei Zuständen und Typen string/number/boolean/JSON.</dd>
+        <dt>Ausgabe</dt><dd>Message-Property, in die der Zustand geschrieben wird (Standard <code>payload</code>).</dd>
+        <dt>Intervall</dt><dd>Optional: wechselt automatisch alle n Sekunden.</dd>
+    </dl>
+
+    <h3>Eingehende Nachricht</h3>
+    <p>Normale Nachricht → nächster Zustand. Optional steuert <code>msg.command</code>:</p>
+    <ul>
+        <li><code>"start"</code> / <code>"stop"</code> – Auto-Intervall starten/stoppen</li>
+        <li><code>"reset"</code> – zurück an den Anfang (nächste Ausgabe = erster Zustand)</li>
+        <li><code>"set"</code> – mit <code>msg.index</code> (0-basiert) oder <code>msg.state</code> (Wert) einen Zustand gezielt setzen</li>
+    </ul>
+
+    <h3>Ausgabe</h3>
+    <p>Die gewählte Property enthält den Zustand, zusätzlich <code>msg.stateIndex</code> (0-basiert).</p>
+</script>

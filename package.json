@@ -1,0 +1,12 @@
+{
+  "name": "node-red-contrib-state-simulator",
+  "version": "1.0.0",
+  "description": "Konfigurierbarer Node zum Simulieren wechselnder Zustände (open/closed, on/off, ...) beim Testen",
+  "license": "MIT",
+  "keywords": ["node-red", "toggle", "test", "simulation", "state"],
+  "node-red": {
+    "nodes": {
+      "state-simulator": "state-simulator.js"
+    }
+  }
+}
