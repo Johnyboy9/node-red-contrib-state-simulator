@@ -1,14 +1,14 @@
 <script type="text/javascript">
 (function () {
     var PRESETS = {
-        openclosed: { label: "open / closed",       t: "str",  v: ["open", "closed"] },
-        onoff:      { label: "on / off",            t: "str",  v: ["on", "off"] },
-        bool:       { label: "true / false",        t: "bool", v: ["true", "false"] },
-        bin:        { label: "1 / 0",               t: "num",  v: ["1", "0"] },
-        home:       { label: "home / not_home",     t: "str",  v: ["home", "not_home"] },
-        lock:       { label: "locked / unlocked",   t: "str",  v: ["locked", "unlocked"] },
-        cover:      { label: "open / opening / closed / closing", t: "str", v: ["open", "closing", "closed", "opening"] },
-        custom:     { label: "Eigene Liste",        t: "str",  v: null }
+        openclosed: { t: "str",  v: ["open", "closed"] },
+        onoff:      { t: "str",  v: ["on", "off"] },
+        bool:       { t: "bool", v: ["true", "false"] },
+        bin:        { t: "num",  v: ["1", "0"] },
+        home:       { t: "str",  v: ["home", "not_home"] },
+        lock:       { t: "str",  v: ["locked", "unlocked"] },
+        cover:      { t: "str",  v: ["open", "closing", "closed", "opening"] },
+        custom:     null
     };
 
     RED.nodes.registerType("state-simulator", {
@@ -17,68 +17,70 @@
         defaults: {
             name:        { value: "" },
             preset:      { value: "openclosed" },
-            states:      { value: [{ v: "open", t: "str" }, { v: "closed", t: "str" }] },
+            states:      { value: "open\nclosed", required: true },
+            stateType:   { value: "str" },
             property:    { value: "payload", required: true },
             autoStart:   { value: false },
             interval:    { value: 5, validate: RED.validators.number() },
             emitOnStart: { value: false }
         },
-        inputs: 1,
+        inputs: 0,
         outputs: 1,
-        icon: "switch.svg",
+        icon: "inject.svg",
+        paletteLabel: "state simulator",
         label: function () {
             if (this.name) return this.name;
-            var s = (this.states || []).map(function (x) { return x.v; });
-            return s.length ? "simulator: " + s.join(" ⇄ ") : "state simulator";
+            if (typeof this.states === "string" && this.states.trim()) {
+                var s = this.states.split(/\r?\n/).map(function (x) { return x.trim(); })
+                                  .filter(function (x) { return x.length; }).join(" ⇄ ");
+                return s.length > 30 ? s.substring(0, 29) + "…" : s;
+            }
+            return "state simulator";
         },
         labelStyle: function () { return this.name ? "node_label_italic" : ""; },
-        oneditprepare: function () {
-            var list = $("#node-input-states");
-            var presetSel = $("#node-input-preset");
-
-            Object.keys(PRESETS).forEach(function (k) {
-                presetSel.append($("<option>").val(k).text(PRESETS[k].label));
-            });
-            presetSel.val(this.preset || "custom");
-
-            list.css("min-height", "120px").editableList({
-                addItem: function (row, i, data) {
-                    var input = $('<input type="text" style="width:100%">').appendTo(row);
-                    input.typedInput({ types: ["str", "num", "bool", "json"], default: data.t || "str" });
-                    input.typedInput("value", data.v !== undefined ? String(data.v) : "");
-                },
-                removable: true,
-                sortable: true
-            });
-
-            function fill(items) {
-                list.editableList("empty");
-                items.forEach(function (it) { list.editableList("addItem", it); });
+        button: {
+            enabled: function () { return !this.changed; },
+            visible: function () { return true; },
+            onclick: function () {
+                if (this.changed) {
+                    return RED.notify("Bitte zuerst deployen, dann den Knopf benutzen.", "warning");
+                }
+                $.ajax({
+                    url: "state-simulator/" + this.id,
+                    type: "POST",
+                    error: function (jqXHR) {
+                        if (jqXHR.status === 404) {
+                            RED.notify("Node ist nicht deployed.", "error");
+                        } else if (jqXHR.status === 401) {
+                            RED.notify("Keine Berechtigung.", "error");
+                        } else {
+                            RED.notify("Knopf fehlgeschlagen (Fehler " + jqXHR.status + ").", "error");
+                        }
+                    }
+                });
             }
-
-            fill(this.states || []);
+        },
+        oneditprepare: function () {
+            var presetSel = $("#node-input-preset");
+            var statesArea = $("#node-input-states");
+            var typeSel = $("#node-input-stateType");
+            var auto = $("#node-input-autoStart");
 
             presetSel.on("change", function () {
                 var p = PRESETS[presetSel.val()];
-                if (p && p.v) {
-                    fill(p.v.map(function (v) { return { v: v, t: p.t }; }));
+                if (p) {
+                    statesArea.val(p.v.join("\n"));
+                    typeSel.val(p.t);
                 }
             });
+            statesArea.on("input", function () { presetSel.val("custom"); });
+            typeSel.on("change", function () { presetSel.val("custom"); });
 
-            var auto = $("#node-input-autoStart");
             function toggleInterval() {
                 $(".state-simulator-interval").toggle(auto.is(":checked"));
             }
             auto.on("change", toggleInterval);
             toggleInterval();
-        },
-        oneditsave: function () {
-            var items = [];
-            $("#node-input-states").editableList("items").each(function () {
-                var inp = $(this).find("input").first();
-                items.push({ v: inp.typedInput("value"), t: inp.typedInput("type") });
-            });
-            this.states = items;
         }
     });
 })();
@@ -91,13 +93,30 @@
     </div>
     <div class="form-row">
         <label for="node-input-preset"><i class="fa fa-magic"></i> Preset</label>
-        <select id="node-input-preset" style="width:70%"></select>
+        <select id="node-input-preset" style="width:70%">
+            <option value="openclosed">open / closed</option>
+            <option value="onoff">on / off</option>
+            <option value="bool">true / false (Boolean)</option>
+            <option value="bin">1 / 0 (Zahl)</option>
+            <option value="home">home / not_home</option>
+            <option value="lock">locked / unlocked</option>
+            <option value="cover">open / closing / closed / opening</option>
+            <option value="custom">Eigene Liste</option>
+        </select>
     </div>
-    <div class="form-row" style="margin-bottom:0">
-        <label><i class="fa fa-list"></i> Zustände</label>
+    <div class="form-row" style="margin-bottom:4px">
+        <label for="node-input-states" style="vertical-align:top"><i class="fa fa-list"></i> Zustände</label>
+        <textarea id="node-input-states" rows="5" style="width:70%; font-family:monospace" placeholder="ein Zustand pro Zeile"></textarea>
     </div>
+    <div class="form-tips" style="margin-bottom:12px">Ein Zustand pro Zeile. Der Node durchläuft die Liste von oben nach unten und beginnt dann wieder von vorn.</div>
     <div class="form-row">
-        <ol id="node-input-states"></ol>
+        <label for="node-input-stateType"><i class="fa fa-font"></i> Typ</label>
+        <select id="node-input-stateType" style="width:70%">
+            <option value="str">Text (string)</option>
+            <option value="num">Zahl (number)</option>
+            <option value="bool">Boolean (true/false)</option>
+            <option value="json">JSON</option>
+        </select>
     </div>
     <div class="form-row">
         <label for="node-input-property"><i class="fa fa-ellipsis-h"></i> Ausgabe</label>
@@ -120,24 +139,20 @@
 </script>
 
 <script type="text/html" data-help-name="state-simulator">
-    <p>Gibt bei jeder eingehenden Nachricht den <b>nächsten Zustand</b> aus einer konfigurierbaren Liste aus
-    (zyklisch). Gedacht zum Simulieren von Sensoren/Aktoren beim Testen.</p>
+    <p>Simuliert wechselnde Zustände zum Testen, zum Beispiel <code>open</code> / <code>closed</code> oder <code>on</code> / <code>off</code>.
+    Wie beim Inject-Node löst der <b>Knopf links am Node</b> den nächsten Zustand aus. Ein vorgeschalteter Inject-Node ist nicht nötig.</p>
 
     <h3>Konfiguration</h3>
     <dl class="message-properties">
-        <dt>Preset</dt><dd>Schnellauswahl (open/closed, on/off, true/false, 1/0 …). Die Liste lässt sich danach beliebig ändern, sortieren und erweitern – auch mit mehr als zwei Zuständen und Typen string/number/boolean/JSON.</dd>
-        <dt>Ausgabe</dt><dd>Message-Property, in die der Zustand geschrieben wird (Standard <code>payload</code>).</dd>
-        <dt>Intervall</dt><dd>Optional: wechselt automatisch alle n Sekunden.</dd>
+        <dt>Preset</dt><dd>Schnellauswahl; füllt die Zustandsliste und den Typ. Beides lässt sich danach ändern.</dd>
+        <dt>Zustände</dt><dd>Ein Zustand pro Zeile, beliebig viele. Die Liste wird zyklisch durchlaufen.</dd>
+        <dt>Typ</dt><dd>Wie die Zeilen umgewandelt werden: Text, Zahl, Boolean oder JSON (für alle Zeilen gleich).</dd>
+        <dt>Ausgabe</dt><dd>Message-Property für den Zustand (Standard <code>payload</code>).</dd>
+        <dt>Sofort senden</dt><dd>Sendet beim Deploy gleich den ersten Zustand.</dd>
+        <dt>Intervall</dt><dd>Wechselt zusätzlich automatisch alle n Sekunden.</dd>
     </dl>
 
-    <h3>Eingehende Nachricht</h3>
-    <p>Normale Nachricht → nächster Zustand. Optional steuert <code>msg.command</code>:</p>
-    <ul>
-        <li><code>"start"</code> / <code>"stop"</code> – Auto-Intervall starten/stoppen</li>
-        <li><code>"reset"</code> – zurück an den Anfang (nächste Ausgabe = erster Zustand)</li>
-        <li><code>"set"</code> – mit <code>msg.index</code> (0-basiert) oder <code>msg.state</code> (Wert) einen Zustand gezielt setzen</li>
-    </ul>
-
     <h3>Ausgabe</h3>
-    <p>Die gewählte Property enthält den Zustand, zusätzlich <code>msg.stateIndex</code> (0-basiert).</p>
+    <p>Die gewählte Property enthält den aktuellen Zustand, außerdem <code>msg.stateIndex</code> (0-basiert).
+    Der Knopf funktioniert erst, nachdem der Node deployt wurde.</p>
 </script>
